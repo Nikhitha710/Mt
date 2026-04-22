@@ -1,0 +1,311 @@
+Direct-exchange
+================
+Consumer.js
+---------------
+const amqp = require("amqplib");
+async function receiveMessage() {
+  const connection = await amqp.connect("amqp://localhost");
+  const channel = await connection.createChannel();
+  const queueName = "logs_queue";
+  await channel.assertQueue(queueName, {
+    durable: true
+  });
+  console.log("📥 Waiting for messages...");
+  channel.consume(queueName, (msg) => {
+    if (msg !== null) {
+      console.log("✅ Received:", msg.content.toString());
+      channel.ack(msg);
+    }
+  });
+}
+receiveMessage().catch(console.error);
+================================================
+producer.js
+--------------
+const amqp = require("amqplib");
+async function sendMessage() {
+  const connection = await amqp.connect("amqp://localhost");
+  const channel = await connection.createChannel();
+  const exchangeName = "logs_exchange";
+  const exchangeType = "direct";
+  const queueName = "logs_queue";
+  const routingKey = "info";
+  // Create exchange
+  await channel.assertExchange(exchangeName, exchangeType, {
+    durable: true
+  });
+  // Create named queue
+  await channel.assertQueue(queueName, {
+    durable: true
+  });
+  // Bind queue to exchange
+  await channel.bindQueue(queueName, exchangeName, routingKey);
+
+  const message = "Hello RabbitMQ with Exchange & Binding!";
+
+  // Publish message
+  channel.publish(
+    exchangeName,
+    routingKey,
+    Buffer.from(message)
+  );
+
+  console.log("📤 Message sent:", message);
+
+  setTimeout(() => {
+    connection.close();
+  }, 500);
+}
+
+sendMessage().catch(console.error);
+
+======================================================
+
+fanout-exchange
+===============
+publisher.js
+---------------
+const amqp = require("amqplib");
+
+async function publishMessage() {
+  const connection = await amqp.connect("amqp://localhost");
+  const channel = await connection.createChannel();
+
+  const exchangeName = "logs";
+
+  await channel.assertExchange(exchangeName, "fanout", {
+    durable: false,
+  });
+
+  const message = "Hello Subscribers! This is a Pub/Sub message.";
+
+  channel.publish(exchangeName, "", Buffer.from(message));
+  console.log(" [x] Sent:", message);
+
+  setTimeout(() => {
+    connection.close();
+    process.exit(0);
+  }, 500);
+}
+
+publishMessage();
+
+==================
+subscriber.js
+---------------
+
+const amqp = require("amqplib");
+
+async function receiveMessage() {
+  const url = "amqp://guest:guest@127.0.0.1:5672";
+
+  const connection = await amqp.connect(url);
+  const channel = await connection.createChannel();
+
+  const exchangeName = "logs";
+
+  await channel.assertExchange(exchangeName, "fanout", {
+    durable: false,
+  });
+
+  const q = await channel.assertQueue("", {
+    exclusive: true,
+  });
+
+  await channel.bindQueue(q.queue, exchangeName, "");
+
+  console.log(" [*] Waiting for messages. To exit press CTRL+C");
+
+  channel.consume(
+    q.queue,
+    (msg) => {
+      if (msg.content) {
+        console.log(" [x] Received:", msg.content.toString());
+      }
+    },
+    {
+      noAck: true,
+    }
+  );
+}
+
+// 🔴 THIS LINE IS CRITICAL
+receiveMessage();
+
+=========================================================
+header-exchange
+==============
+
+consumer.js
+-------------
+const amqp = require("amqplib");
+
+async function receiveMessage() {
+  const connection = await amqp.connect("amqp://localhost");
+  const channel = await connection.createChannel();
+
+  const exchange = "header_logs";
+  const queue = "header_queue";
+
+  await channel.assertExchange(exchange, "headers", { durable: false });
+  await channel.assertQueue(queue, { durable: false });
+
+  // Binding with headers
+  await channel.bindQueue(queue, exchange, "", {
+    "x-match": "all",
+    format: "pdf",
+    type: "report"
+  });
+
+  console.log(" Waiting for messages...");
+
+  channel.consume(queue, (msg) => {
+    if (msg) {
+      console.log(" Received:", msg.content.toString());
+      channel.ack(msg);
+    }
+  });
+}
+
+receiveMessage();
+==============================
+producer.js
+-------------
+const amqp = require("amqplib");
+
+async function sendMessage() {
+  const connection = await amqp.connect("amqp://localhost");
+  const channel = await connection.createChannel();
+
+  const exchange = "header_logs";
+
+  await channel.assertExchange(exchange, "headers", { durable: false });
+
+  const message = "PDF Report Generated";
+
+  channel.publish(
+    exchange,
+    "", // routing key ignored in headers exchange
+    Buffer.from(message),
+    {
+      headers: {
+        format: "pdf",
+        type: "report"
+      }
+    }
+  );
+
+  console.log(" Message sent:", message);
+
+  setTimeout(() => {
+    connection.close();
+  }, 500);
+}
+
+sendMessage();
+
+===================================================
+topic-exchange
+==============
+consumer1
+-------------
+// consumer1.js
+const amqp = require("amqplib");
+
+async function receiveMessages() {
+  const connection = await amqp.connect("amqp://localhost");
+  const channel = await connection.createChannel();
+
+  const exchange = "topic_logs";
+
+  await channel.assertExchange(exchange, "topic", { durable: false });
+
+  const q = await channel.assertQueue("", { exclusive: true });
+
+  // Binding pattern
+  await channel.bindQueue(q.queue, exchange, "order.*");
+
+  console.log("Consumer 1 waiting for messages (order.*)");
+
+  channel.consume(
+    q.queue,
+    msg => {
+      if (msg) {
+        console.log(`Consumer 1 received [${msg.fields.routingKey}] : ${msg.content.toString()}`);
+      }
+    },
+    { noAck: true }
+  );
+}
+
+receiveMessages();
+
+======================
+
+consumer2
+-------------
+// consumer2.js
+const amqp = require("amqplib");
+
+async function receiveMessages() {
+  const connection = await amqp.connect("amqp://localhost");
+  const channel = await connection.createChannel();
+
+  const exchange = "topic_logs";
+
+  await channel.assertExchange(exchange, "topic", { durable: false });
+
+  const q = await channel.assertQueue("", { exclusive: true });
+
+  // Binding pattern
+  await channel.bindQueue(q.queue, exchange, "order.#");
+
+  console.log("Consumer 2 waiting for messages (order.#)");
+
+  channel.consume(
+    q.queue,
+    msg => {
+      if (msg) {
+        console.log(`Consumer 2 received [${msg.fields.routingKey}] : ${msg.content.toString()}`);
+      }
+    },
+    { noAck: true }
+  );
+}
+
+receiveMessages();
+
+=====================
+producer.js
+-------------
+// producer.js
+const amqp = require("amqplib");
+
+async function sendMessage() {
+  const connection = await amqp.connect("amqp://localhost");
+  const channel = await connection.createChannel();
+
+  const exchange = "topic_logs";
+  const exchangeType = "topic";
+
+  await channel.assertExchange(exchange, exchangeType, { durable: false });
+
+  const messages = [
+    { key: "order.created", msg: "Order created" },
+    { key: "order.shipped", msg: "Order shipped" },
+    { key: "payment.success", msg: "Payment successful" },
+    { key: "order.created.online", msg: "Online order created" }
+  ];
+
+  messages.forEach(m => {
+    channel.publish(exchange, m.key, Buffer.from(m.msg));
+    console.log(`Sent [${m.key}] : ${m.msg}`);
+  });
+
+  setTimeout(() => {
+    connection.close();
+  }, 500);
+}
+
+sendMessage();
+no
